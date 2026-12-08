@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { displayCharAt, displaySlice, mentionTriggerIndex } from "../../src/prompt/display"
+import { displayCharAt, displaySlice, mentionTriggerIndex, slashTriggerIndex } from "../../src/prompt/display"
 
 describe("prompt display", () => {
+  test("locates nested inline slash commands using display-width offsets", () => {
+    expect(slashTriggerIndex("/review/nested")).toBe(0)
+    expect(slashTriggerIndex("中文 /review/nested")).toBe(5)
+    expect(slashTriggerIndex("🙂 /review later", Bun.stringWidth("🙂 /review"))).toBe(3)
+    expect(slashTriggerIndex("https://example.test/review")).toBeUndefined()
+    expect(slashTriggerIndex("/review later")).toBeUndefined()
+  })
+
   test("uses display-width offsets for mentions", () => {
     expect(mentionTriggerIndex("@")).toBe(0)
     expect(mentionTriggerIndex("test @")).toBe(5)

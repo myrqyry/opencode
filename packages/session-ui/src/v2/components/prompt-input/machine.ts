@@ -61,7 +61,12 @@ export function transitionPromptInputV2(
   event: PromptInputV2InteractionEvent,
   persisted: PromptInputV2PersistedState,
 ): PromptInputV2Transition {
-  if (event.type === "input.changed") return inputChanged(state, event.value, event.persist !== false, persisted.cursor)
+  if (event.type === "input.changed") {
+    // A replacement text event has not updated the draft cursor yet.
+    // Structured editor input already persisted its real cursor, including zero.
+    return inputChanged(state, event.value, event.persist !== false,
+      event.persist === false ? persisted.cursor : event.value.length)
+  }
   if (event.type === "commands.open") return openCommands(state, persisted)
   if (event.type === "context.open") return openContext(state, persisted)
   if (event.type === "popover.query") return queryChanged(state, event.value)
@@ -102,7 +107,7 @@ function inputChanged(
     ])
   }
 
-  const command = value.match(/^\/(\S*)$/)
+  const command = value.slice(0, cursor ?? value.length).match(/(?:^|\s)\/(\S*)$/)
   if (command) {
     const query = command[1] ?? ""
     return changed({ ...state, popover: { type: "command-inline", query }, focus: "editor" }, [
@@ -180,7 +185,7 @@ function suggestionSelected(
           ? current.trim()
             ? `${item.label} ${current.trim()}`
             : `${item.label} `
-          : replaceTrigger(current, "/", `${item.label} `),
+          : replaceSlashTrigger(current, persisted.cursor ?? current.length, item.label),
     })
   } else {
     commands.push({ type: "mention.add", item })
@@ -239,9 +244,14 @@ function populated(persisted: PromptInputV2PersistedState) {
   )
 }
 
-function replaceTrigger(value: string, trigger: "@" | "/", replacement: string) {
-  const index = trigger === "/" ? value.indexOf(trigger) : value.lastIndexOf(trigger)
-  return index < 0 ? replacement : value.slice(0, index) + replacement
+function replaceSlashTrigger(value: string, cursor: number, label: string) {
+  const end = Math.max(0, Math.min(cursor, value.length))
+  const match = /(?:^|\s)\/(\S*)$/.exec(value.slice(0, end))
+  if (!match) return value
+  const start = match.index + match[0].indexOf("/")
+  const tokenTail = /^\S*/.exec(value.slice(end))?.[0] ?? ""
+  const suffix = value.slice(end + tokenTail.length)
+  return value.slice(0, start) + label + (suffix ? suffix : " ")
 }
 
 function changed(

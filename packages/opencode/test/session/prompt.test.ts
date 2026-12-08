@@ -109,7 +109,10 @@ function errorTool(parts: SessionV1.Part[]) {
   return part?.state.status === "error" ? (part as ErrorToolPart) : undefined
 }
 
-function makeMcp(instructions: MCP.ServerInstructions[] = []) {
+function makeMcp(instructions: MCP.ServerInstructions[] = [], inlinePrompt = false) {
+  const prompts: Record<string, { name: string; client: string }> = inlinePrompt
+    ? { "remote-probe": { name: "remote-probe", client: "test-server" } }
+    : {}
   return Layer.succeed(
     MCP.Service,
     MCP.Service.of({
@@ -117,13 +120,13 @@ function makeMcp(instructions: MCP.ServerInstructions[] = []) {
       clients: () => Effect.succeed({}),
       instructions: () => Effect.succeed(instructions),
       tools: () => Effect.succeed({}),
-      prompts: () => Effect.succeed({}),
+      prompts: () => Effect.succeed(prompts),
       resources: () => Effect.succeed({}),
       resourceTemplates: () => Effect.succeed({}),
       add: () => Effect.succeed({ status: { status: "disabled" as const } }),
       connect: () => Effect.void,
       disconnect: () => Effect.void,
-      getPrompt: () => Effect.succeed(undefined),
+      getPrompt: () => inlinePrompt ? Effect.die("unexpected remote prompt resolution") : Effect.succeed(undefined),
       readResource: () => Effect.succeed(undefined),
       startAuth: () => Effect.die("unexpected MCP auth in prompt-effect tests"),
       authenticate: () => Effect.die("unexpected MCP auth in prompt-effect tests"),
@@ -221,12 +224,12 @@ function makePrompt(input?: { mcpInstructions?: MCP.ServerInstructions[]; proces
   return LayerNode.compile(promptRoot, replacements)
 }
 
-function makeHttp(input?: { mcpInstructions?: MCP.ServerInstructions[]; processor?: "blocking" }) {
+function makeHttp(input?: { mcpInstructions?: MCP.ServerInstructions[]; processor?: "blocking"; inlinePrompt?: boolean }) {
   const root = LayerNode.group([promptRoot, testLLMServerNode])
   const replacements = [
     [SessionSummary.node, summary],
     [LSP.node, lsp],
-    [MCP.node, makeMcp(input?.mcpInstructions)],
+    [MCP.node, makeMcp(input?.mcpInstructions, input?.inlinePrompt)],
     [RuntimeFlags.node, runtimeFlags],
   ] as const
   if (input?.processor === "blocking") {
@@ -240,6 +243,7 @@ function makeHttpNoLLMServer(input?: { mcpInstructions?: MCP.ServerInstructions[
 }
 
 const it = testEffect(makeHttp())
+const inlineMcp = testEffect(makeHttp({ inlinePrompt: true }))
 const noLLMServer = testEffect(makeHttpNoLLMServer())
 const raceNoLLMServer = testEffect(makeHttpNoLLMServer({ processor: "blocking" }))
 const withMcpInstructions = testEffect(
@@ -1809,6 +1813,40 @@ it.instance(
     }),
   { git: true },
   10_000,
+)
+
+inlineMcp.instance("inline prompt commands expand text without executing shell substitutions", () =>
+  Effect.gen(function* () {
+    yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      command: {
+        plain: { template: "Review $ARGUMENTS" },
+        delegated: { template: "Run delegated task", agent: "build", subtask: true },
+        shellprobe: { template: "Probe: !`printf inline-shell-executed`" },
+      },
+    }))
+    const { prompt, chat } = yield* boot()
+    const result = yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      noReply: true,
+      parts: [
+        { type: "text", text: "Please /plain source.ts" },
+        { type: "text", text: "Discuss /shellprobe" },
+        { type: "text", text: "Discuss /delegated" },
+        { type: "text", text: "Discuss /remote-probe" },
+        { type: "text", text: "Discuss /plain !`printf argument-shell-executed`" },
+      ],
+    })
+    const texts = result.parts.filter((p) => p.type === "text").map((p) => p.text)
+    expect(texts).toEqual([
+      "Please Review source.ts",
+      "Discuss /shellprobe",
+      "Discuss /delegated",
+      "Discuss /remote-probe",
+      "Discuss /plain !`printf argument-shell-executed`",
+    ])
+  }),
 )
 
 unix(

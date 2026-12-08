@@ -17,12 +17,14 @@ function persisted(value = ""): PromptInputV2PersistedState {
 }
 
 describe("prompt input v2 interaction machine", () => {
-  test("opens inline commands only when slash is the entire prompt", () => {
+  test("opens inline commands when slash appears anywhere in the prompt", () => {
     const state = createPromptInputV2InteractionState()
     const open = transitionPromptInputV2(state, { type: "input.changed", value: "/re" }, persisted())
-    const closed = transitionPromptInputV2(state, { type: "input.changed", value: "explain /re" }, persisted())
+    const openInline = transitionPromptInputV2(state, { type: "input.changed", value: "explain /re" }, persisted())
+    const closed = transitionPromptInputV2(state, { type: "input.changed", value: "explain /re foo" }, persisted())
 
     expect(open.state.popover).toEqual({ type: "command-inline", query: "re" })
+    expect(openInline.state.popover).toEqual({ type: "command-inline", query: "re" })
     expect(closed.state.popover).toEqual({ type: "closed" })
   })
 
@@ -37,6 +39,31 @@ describe("prompt input v2 interaction machine", () => {
 
     expect(open.state.popover).toEqual({ type: "command-inline", query: "review/" })
     expect(selected.commands).toContainEqual({ type: "draft.setText", value: "/review/nested " })
+  })
+
+  test("completes the slash at the cursor without deleting trailing text", () => {
+    const value = "explain /re later"
+    const input = persisted(value)
+    input.cursor = "explain /re".length
+    const open = transitionPromptInputV2(
+      createPromptInputV2InteractionState(),
+      { type: "input.changed", value, persist: false },
+      input,
+    )
+    const selected = transitionPromptInputV2(open.state, { type: "popover.select", item: command }, input)
+    expect(selected.commands).toContainEqual({ type: "draft.setText", value: "explain /review later" })
+  })
+
+  test("does not open a command after the cursor at zero", () => {
+    const value = "explain /re"
+    const input = persisted(value)
+    input.cursor = 0
+    const open = transitionPromptInputV2(
+      createPromptInputV2InteractionState(),
+      { type: "input.changed", value, persist: false },
+      input,
+    )
+    expect(open.state.popover).toEqual({ type: "closed" })
   })
 
   test("opens context completion at the cursor", () => {

@@ -46,3 +46,9 @@ export function mentionTriggerIndex(value: string, offset = promptOffsetWidth(va
     return promptOffsetWidth(text.slice(0, index))
   }
 }
+
+export function slashTriggerIndex(value: string, offset = promptOffsetWidth(value)) {
+  const text = displaySlice(value, 0, offset)
+  const match = /(?:^|\s)\/(\S*)$/.exec(text)
+  if (match) return promptOffsetWidth(text.slice(0, match.index + match[0].indexOf("/")))
+}
