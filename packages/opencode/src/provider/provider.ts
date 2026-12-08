@@ -18,7 +18,7 @@ import { iife } from "@/util/iife"
 import { Global } from "@opencode-ai/core/global"
 import path from "path"
 import { pathToFileURL } from "url"
-import { Effect, Layer, Context, Schema, Types } from "effect"
+import { Clock, Effect, Layer, Context, Schema, Types } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { EffectPromise } from "@/effect/promise"
@@ -1799,13 +1799,13 @@ const layer = Layer.effect(
 
     // Refresh only the models contributed by Ollama. Explicit config entries and
     // the user's other providers remain untouched.
-    async function refreshOllama(s: State) {
+    async function refreshOllama(s: State, now: number) {
       const provider = s.providers[ProviderV2.ID.make("ollama")]
       const baseURL = provider?.options.baseURL
       if (typeof baseURL !== "string" || !baseURL) return
       if (s.ollama.pending) return s.ollama.pending
-      if (Date.now() < s.ollama.nextRefresh) return
-      s.ollama.nextRefresh = Date.now() + 15_000
+      if (now < s.ollama.nextRefresh) return
+      s.ollama.nextRefresh = now + 15_000
 
       const pending = (async () => {
         try {
@@ -1887,9 +1887,12 @@ const layer = Layer.effect(
       }
     }
 
+    const refreshOllamaModels = (s: State) =>
+      Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Effect.promise(() => refreshOllama(s, now))))
+
     const list = Effect.fn("Provider.list")(function* () {
       const s = yield* InstanceState.get(state)
-      yield* Effect.promise(() => refreshOllama(s))
+      yield* refreshOllamaModels(s)
       return Object.fromEntries(Object.entries(s.providers).filter(([, provider]) => Object.keys(provider.models).length > 0))
     })
 
@@ -1999,13 +2002,17 @@ const layer = Layer.effect(
     }
 
     const getProvider = Effect.fn("Provider.getProvider")(function* (providerID: ProviderV2.ID) {
-      const providers = yield* list()
-      return providers[providerID]
+      // Direct lookups for other providers must not wait on Ollama's discovery request.
+      if (providerID !== ProviderV2.ID.make("ollama")) {
+        const s = yield* InstanceState.get(state)
+        return s.providers[providerID]
+      }
+      return (yield* list())[providerID]
     })
 
     const getModel = Effect.fn("Provider.getModel")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
       const s = yield* InstanceState.get(state)
-      if (providerID === ProviderV2.ID.make("ollama")) yield* Effect.promise(() => refreshOllama(s))
+      if (providerID === ProviderV2.ID.make("ollama")) yield* refreshOllamaModels(s)
       const provider = s.providers[providerID]
       if (!provider) {
         const catalogProvider = s.catalog[providerID]

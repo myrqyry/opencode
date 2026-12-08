@@ -1,5 +1,6 @@
 import { afterAll, expect } from "bun:test"
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Provider } from "@/provider/provider"
 import { Env } from "@/env"
@@ -29,11 +30,13 @@ const manual = {
 
 let inventory: Array<Record<string, unknown>> = [chat, embeddings, manual]
 let unavailable = false
+let inventoryRequests = 0
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch(request) {
     if (new URL(request.url).pathname !== "/api/tags") return new Response(null, { status: 404 })
+    inventoryRequests++
     if (unavailable) return new Response(null, { status: 503 })
     return Response.json({ models: inventory })
   },
@@ -48,7 +51,15 @@ it.instance(
   Effect.gen(function* () {
     const provider = yield* Provider.Service
     const id = ProviderV2.ID.make("ollama")
-    const first = (yield* provider.list())[id].models
+    const requestsBeforeLookup = inventoryRequests
+    const other = yield* provider.getProvider(ProviderV2.ID.make("test-provider"))
+    expect(other.models["configured-chat"]?.name).toBe("Configured Chat")
+    expect(inventoryRequests).toBe(requestsBeforeLookup)
+    expect(yield* provider.getProvider(ProviderV2.ID.make("missing-provider"))).toBeUndefined()
+    expect(inventoryRequests).toBe(requestsBeforeLookup)
+
+    const first = (yield* provider.getProvider(id)).models
+    expect(inventoryRequests).toBe(requestsBeforeLookup + 1)
     expect(first["test-chat:latest"]?.capabilities.toolcall).toBe(true)
     expect(first["test-chat:latest"]?.capabilities.reasoning).toBe(true)
     expect(first["test-chat:latest"]?.limit.context).toBe(16384)
@@ -62,23 +73,30 @@ it.instance(
     inventory = [vision, embeddings]
     // A subsequent list inside the refresh window preserves the cached snapshot.
     expect((yield* provider.list())[id].models["test-chat:latest"]).toBeDefined()
-    yield* Effect.promise(() => Bun.sleep(15_100))
+    yield* TestClock.adjust("15 seconds")
 
     const second = (yield* provider.list())[id].models
+    expect(inventoryRequests).toBe(requestsBeforeLookup + 2)
     expect(second["test-chat:latest"]).toBeUndefined()
     expect(second["test-vision:latest"]?.capabilities.input.image).toBe(true)
     expect(second["test-vision:latest"]?.capabilities.toolcall).toBe(false)
     expect(second["my-manual"]?.name).toBe("My custom override")
 
     unavailable = true
-    yield* Effect.promise(() => Bun.sleep(15_100))
+    yield* TestClock.adjust("15 seconds")
     const third = (yield* provider.list())[id].models
+    expect(inventoryRequests).toBe(requestsBeforeLookup + 3)
     expect(third["test-vision:latest"]).toBeDefined()
     expect(third["my-manual"]).toBeDefined()
-  }),
+  }).pipe(Effect.provide(TestClock.layer())),
   {
     config: {
       provider: {
+        "test-provider": {
+          npm: "@ai-sdk/openai-compatible",
+          options: { baseURL: `http://127.0.0.1:${server.port}/v1` },
+          models: { "configured-chat": { name: "Configured Chat" } },
+        },
         ollama: {
           npm: "@ai-sdk/openai-compatible",
           options: { baseURL: `http://127.0.0.1:${server.port}/v1` },
@@ -93,5 +111,5 @@ it.instance(
       },
     },
   },
-  { timeout: 50000 },
+  { timeout: 10000 },
 )
