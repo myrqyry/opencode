@@ -169,9 +169,24 @@ export type ParsedAPICallError =
       metadata?: Record<string, string>
     }
 
+export function isFreeLimit(body: unknown) {
+  return json(body)?.error?.type === "FreeUsageLimitError"
+}
+
+function freeLimitMessage(headers?: Record<string, string>) {
+  const ms = headers?.["retry-after-ms"]
+  const seconds = headers?.["retry-after"]
+  const delay = ms ? Number(ms) : seconds ? Number(seconds) * 1000 : Number.NaN
+  const minutes = Math.ceil(delay / 60_000)
+  return Number.isFinite(minutes) && minutes > 0
+    ? `OpenCode free limit reached. Try again in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or select another model.`
+    : "OpenCode free limit reached. Try again later or select another model."
+}
+
 export function parseAPICallError(input: { providerID: ProviderV2.ID; error: APICallError }): ParsedAPICallError {
-  const m = message(input.providerID, input.error)
   const body = json(input.error.responseBody)
+  const limited = input.providerID === "opencode" && isFreeLimit(body)
+  const m = limited ? freeLimitMessage(input.error.responseHeaders) : message(input.providerID, input.error)
   if (isContextOverflow(m) || input.error.statusCode === 413 || body?.error?.code === "context_length_exceeded") {
     return {
       type: "context_overflow",
@@ -185,7 +200,8 @@ export function parseAPICallError(input: { providerID: ProviderV2.ID; error: API
     type: "api_error",
     message: m,
     statusCode: input.error.statusCode,
-    isRetryable: input.providerID.startsWith("openai") ? isOpenAiErrorRetryable(input.error) : input.error.isRetryable,
+    isRetryable:
+      !limited && (input.providerID.startsWith("openai") ? isOpenAiErrorRetryable(input.error) : input.error.isRetryable),
     responseHeaders: input.error.responseHeaders,
     responseBody: input.error.responseBody,
     metadata,

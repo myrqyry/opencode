@@ -335,30 +335,37 @@ describe("session.retry.retryable", () => {
     expect(retryable).toEqual({ message: "Response decompression failed" })
   })
 
-  test("maps free limits to Go upsell action", () => {
-    const error = Schema.decodeUnknownSync(SessionV1.APIError.Schema)(
-      new SessionV1.APIError({
-        message: "Free usage exceeded",
+  test("stops on a Zen free-limit response instead of scheduling hours of retries", () => {
+    const parsed = ProviderError.parseAPICallError({
+      providerID: ProviderV2.ID.make("opencode"),
+      error: new APICallError({
+        url: "https://opencode.ai/inference/openai/v1/chat/completions",
+        requestBodyValues: {},
+        message: "Too Many Requests",
         isRetryable: true,
         statusCode: 429,
+        responseHeaders: { "retry-after": "4329" },
         responseBody: JSON.stringify({
           type: "error",
-          error: { type: "FreeUsageLimitError", message: "Free usage exceeded" },
+          error: { type: "FreeUsageLimitError", message: "Free usage limit reached." },
         }),
-      }).toObject(),
-    )
-
-    expect(SessionRetry.retryable(error, "opencode")).toEqual({
-      message: SessionRetry.GO_UPSELL_MESSAGE,
-      action: {
-        reason: "free_tier_limit",
-        provider: "opencode",
-        title: "Free limit reached",
-        message: "Subscribe to OpenCode Go for reliable access to the best open-source models for $10/month.",
-        label: "subscribe",
-        link: SessionRetry.GO_UPSELL_URL,
-      },
+      }),
     })
+    if (parsed.type !== "api_error") throw new Error(parsed.type)
+    const error = new SessionV1.APIError(parsed).toObject()
+    expect(SessionRetry.retryable(error, "opencode")).toBeUndefined()
+    expect(parsed.isRetryable).toBe(false)
+    expect(parsed.message).toContain("73 minutes")
+  })
+
+  test("ordinary transient 429s remain retryable", () => {
+    const error = new SessionV1.APIError({
+      message: "Too Many Requests",
+      isRetryable: true,
+      statusCode: 429,
+      responseBody: JSON.stringify({ error: { type: "RateLimitError", message: "Not a FreeUsageLimitError" } }),
+    }).toObject()
+    expect(SessionRetry.retryable(error, "opencode")).toEqual({ message: "Too Many Requests" })
   })
 
   test("maps Go subscription limits to workspace PAYG upsell", () => {
