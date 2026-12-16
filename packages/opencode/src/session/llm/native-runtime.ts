@@ -17,6 +17,7 @@ import {
   type LLMEvent,
 } from "@opencode-ai/llm"
 import type { LLMClientShape } from "@opencode-ai/llm/route"
+import { Zen } from "./zen"
 import { LLMNative } from "./native-request"
 
 export type RuntimeStatus =
@@ -105,35 +106,41 @@ export function stream(input: StreamInput): StreamResult {
       Effect.gen(function* () {
         const settlements = yield* FiberSet.make<void>()
         const results = yield* Queue.unbounded<LLMEvent, Cause.Done>()
-        const provider = input.llmClient
-          .stream(
-            LLMRequest.update(request, {
-              tools: [...request.tools, ...toDefinitions(tools)],
-            }),
-          )
-          .pipe(
-            Stream.flatMap((event) =>
-              event.type !== "tool-call" || event.providerExecuted
-                ? Stream.make(event)
-                : Stream.make(event).pipe(
-                    Stream.concat(
-                      Stream.fromEffectDrain(
-                        ToolRuntime.dispatch(tools, event).pipe(
-                          Effect.flatMap((dispatched) => Queue.offerAll(results, dispatched.events)),
-                          Effect.catchCause((cause) => Queue.failCause(results, cause)),
-                          Effect.asVoid,
-                          FiberSet.run(settlements, { startImmediately: true }),
-                        ),
+        const payload = LLMRequest.update(request, { tools: [...request.tools, ...toDefinitions(tools)] })
+        const source = Zen.supports(input.model, input.provider.options)
+          ? Stream.fromAsyncIterable(
+              Zen.stream({
+                modelID: input.model.api.id,
+                request: payload,
+                apiKey: current.apiKey,
+                signal: input.abort,
+              }),
+              (error) => error,
+            )
+          : input.llmClient.stream(payload)
+        const provider = source.pipe(
+          Stream.flatMap((event) =>
+            event.type !== "tool-call" || event.providerExecuted
+              ? Stream.make(event)
+              : Stream.make(event).pipe(
+                  Stream.concat(
+                    Stream.fromEffectDrain(
+                      ToolRuntime.dispatch(tools, event).pipe(
+                        Effect.flatMap((dispatched) => Queue.offerAll(results, dispatched.events)),
+                        Effect.catchCause((cause) => Queue.failCause(results, cause)),
+                        Effect.asVoid,
+                        FiberSet.run(settlements, { startImmediately: true }),
                       ),
                     ),
                   ),
+                ),
+          ),
+          Stream.concat(
+            Stream.fromEffectDrain(
+              FiberSet.awaitEmpty(settlements).pipe(Effect.andThen(Queue.end(results)), Effect.asVoid),
             ),
-            Stream.concat(
-              Stream.fromEffectDrain(
-                FiberSet.awaitEmpty(settlements).pipe(Effect.andThen(Queue.end(results)), Effect.asVoid),
-              ),
-            ),
-          )
+          ),
+        )
         return provider.pipe(Stream.concat(Stream.fromQueue(results)))
       }),
     ),

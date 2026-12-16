@@ -1,0 +1,26 @@
+{
+  "opencode": {
+    "id": "opencode",
+    "name": "OpenCode",
+    "env": ["OPENCODE_API_KEY"],
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://opencode.ai/inference/openai/v1",
+    "doc": "https://opencode.ai/v2/docs/console/models/",
+    "models": {
+      "fixture-free": {
+        "id": "fixture-free",
+        "name": "Fixture Free",
+        "attachment": false,
+        "reasoning": false,
+        "tool_call": true,
+        "temperature": true,
+        "release_date": "2026-01-01",
+        "last_updated": "2026-01-01",
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "open_weights": false,
+        "limit": { "context": 32768, "output": 4096 },
+        "cost": { "input": 0, "output": 0 }
+      }
+    }
+  }
+}
