@@ -27,3 +27,17 @@ Use entries like:
 **Recommended behavior:** Treat the unlayered block as the effective one. When changing a new-layout radius, change the unlayered rule; do not "fix" the dead `14px` expecting it to take effect. The safe cleanup is to delete the entire layered tier once confirmed unused, rather than reconciling the two copies value-by-value.
 
 **Validation status:** tested — `packages/app` `bun run build` passes and the built CSS emits all ten `--v2-shape-*` tokens with zero unresolved `var()` references, so no control loses its computed radius.
+
+## 2026-12-16 — Verify Zen free-model eligibility with an actual released OpenCode client
+
+**Signal / failure:** OpenCode free models such as `opencode/hy4-flash-free` returned HTTP 429 `FreeUsageLimitError` in the running Meristem development fork, despite no recent free-model usage. A bare HTTP request also failed, but that alone does not prove an exhausted allowance.
+
+**Mechanism:** The running fork at `127.0.0.1:4196` is a 1.18.34-based codebase started directly with Bun, reporting `version: local` and sending `User-Agent: opencode/local` from `packages/opencode/src/session/llm/request.ts`. OpenCode restricts free-model inference to recognized OpenCode clients. The exact rejected header or protocol difference is **not isolated**; a manually supplied release-style User-Agent on an otherwise raw HTTP request also returned 429. OpenCode V2 changes client/server API and plugin contracts, so replacing the backend without compatibility work is unsafe.
+
+**Scope:** `opencode-upstream` Meristem development runtime and OpenCode's own Zen/Console free models. Do not conflate with the separately tested Kilo or OpenRouter free providers.
+
+**Evidence:** On yuzu-mint, `opencode/hy4-flash-free` returned the upstream free-limit error through the running fork, including in fresh scratch sessions. A clean, isolated, official `@opencode/cli@2.5.1` installation on the **same computer**, using the **same existing OpenCode account credential** and **same model**, completed `opencode --standalone run --model opencode/hy4-flash-free` with `FREE_OK` and then used its `read` tool on `/tmp/ocode-free-probe/probe.txt`, returning `ORCHID_7391`. Neither test used a paid model. The official v2 control kept its data/config/cache under `/tmp/opencode-zen-control-dec16` and did not change the running fork. OpenCode's migration guide documents incompatible V1/V2 APIs: https://opencode.ai/docs/migrate-v1/ .
+
+**Recommended behavior:** Reproduce using the actual authenticated CLI, not raw `curl` or an arbitrary User-Agent. Do not diagnose account exhaustion from this 429, overwrite the saved credentials, or quietly route to a paid provider. To restore free Zen models **inside the customized fork**, evaluate a supported V2-backend migration with explicit preservation of Meristem UI/runtime features and API compatibility tests; do not spoof release identity as a substitute for a verified compatible client. Keep the current `:4196` runtime untouched until that migration passes integration verification.
+
+**Validation status:** tested — released V2 CLI generation and file-read tool call passed; current V1 development fork failed. Working free-model integration in the customized fork is **not** yet validated.
