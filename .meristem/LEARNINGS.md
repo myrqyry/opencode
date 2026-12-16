@@ -41,3 +41,11 @@ Use entries like:
 **Recommended behavior:** Reproduce using the actual authenticated CLI, not raw `curl` or an arbitrary User-Agent. Do not diagnose account exhaustion from this 429, overwrite the saved credentials, or quietly route to a paid provider. To restore free Zen models **inside the customized fork**, evaluate a supported V2-backend migration with explicit preservation of Meristem UI/runtime features and API compatibility tests; do not spoof release identity as a substitute for a verified compatible client. Keep the current `:4196` runtime untouched until that migration passes integration verification.
 
 **Validation status:** tested — released V2 CLI generation and file-read tool call passed; current V1 development fork failed. Working free-model integration in the customized fork is **not** yet validated.
+
+## 2026-12-16 — Free Zen tool calls verified through the Meristem compatibility server
+
+**Scope**  The V1 session service delegates one model step to the embedded OpenCode 2.5.1 SDK for unaliased, zero-priced OpenCode `-free` models on the standard OpenAI-compatible inference endpoint. The fork retains permissions, tool execution, durable history and continuation. Keep the parent catalog available because new models can be absent from the SDK snapshot.
+
+**Failure handling**  A typed OpenCode `FreeUsageLimitError` ends the turn and reports the supplied delay. Ordinary transient rate limits retain their retry behavior. A 429 alone cannot establish its cause. Automatic titles use the selected free model by default. Explicit title and small-model choices still take precedence.
+
+**Verification**  The running compatibility server completed real `read` calls and returned independent random file markers on `opencode/hy4-flash-free` and `opencode/deepseek-v4.1-flash-free`. Each assistant step reported zero cost. Ten catalog entries passed an offline request-construction check. Only the two named models were exercised live. For regressions, check the embedded adapter, provider selection and session retry suites, then verify a file read through the same server used by the desktop app.

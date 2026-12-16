@@ -3,6 +3,8 @@ import { LLM } from "@opencode-ai/llm"
 import { OpenAICompatible } from "@opencode-ai/llm/providers"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
+import { APICallError } from "ai"
+import { ProviderError } from "@/provider/error"
 import { Zen } from "@/session/llm/zen"
 
 // This model exists only in the parent catalog, outside the SDK snapshot.
@@ -128,6 +130,25 @@ describe("OpenCode Zen", () => {
     expect(events.filter((e) => e.type === "text-delta")).toMatchObject([{ text: "ORCHID" }])
     expect(events.at(-1)).toMatchObject({ type: "finish", reason: "stop" })
   }, 16000)
+  test("sends a title request without tools or an extra SDK turn", async () => {
+    const requests: Request[] = []
+    const events = await Array.fromAsync(
+      Zen.stream({
+        ...options,
+        request: LLM.request({ model, prompt: "Name this chat" }),
+        signal: AbortSignal.timeout(12000),
+        fetch: async (url, init) => {
+          requests.push(new Request(url, init))
+          return response(chunk({ role: "assistant", content: "Title" }) + chunk({}, "stop"))
+        },
+      }),
+    )
+    expect(requests).toHaveLength(1)
+    const body = await decode(requests[0])
+    expect(body.model).toBe(modelID)
+    expect(body.tools ?? []).toHaveLength(0)
+    expect(events.at(-1)).toMatchObject({ type: "finish", reason: "stop" })
+  }, 16000)
   test("cancelling the parent session aborts the in-flight request", async () => {
     const controller = new AbortController()
     const received = Promise.withResolvers<AbortSignal>()
@@ -165,6 +186,12 @@ describe("OpenCode Zen", () => {
       }),
     )
     await expect(run).rejects.toMatchObject({ statusCode: 429, responseHeaders: { "retry-after-ms": "4329000" } })
+    const error = await run.catch((error: unknown) => error)
+    if (!APICallError.isInstance(error)) throw new Error("Expected an API error from the embedded engine")
+    expect(ProviderError.parseAPICallError({ providerID: ProviderV2.ID.opencode, error })).toMatchObject({
+      isRetryable: false,
+      message: expect.stringContaining("73 minutes"),
+    })
     expect(attempts).toHaveLength(1)
   }, 16000)
 })
