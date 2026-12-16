@@ -1252,7 +1252,7 @@ export interface Interface {
     providerID: ProviderV2.ID,
     query: string[],
   ) => Effect.Effect<{ providerID: ProviderV2.ID; modelID: string } | undefined>
-  readonly getSmallModel: (providerID: ProviderV2.ID) => Effect.Effect<Model | undefined>
+  readonly getSmallModel: (providerID: ProviderV2.ID, selected?: ModelV2.ID) => Effect.Effect<Model | undefined>
   readonly defaultModel: () => Effect.Effect<{ providerID: ProviderV2.ID; modelID: ModelV2.ID }, DefaultModelError>
 }
 
@@ -2078,7 +2078,10 @@ const layer = Layer.effect(
       return undefined
     })
 
-    const getSmallModel = Effect.fn("Provider.getSmallModel")(function* (providerID: ProviderV2.ID) {
+    const getSmallModel = Effect.fn("Provider.getSmallModel")(function* (
+      providerID: ProviderV2.ID,
+      selected?: ModelV2.ID,
+    ) {
       const cfg = yield* config.get()
 
       if (cfg.small_model) {
@@ -2103,6 +2106,18 @@ const layer = Layer.effect(
           id: ModelV2.ID.make(experimental.model.id),
           providerID: ProviderV2.ID.make(experimental.model.providerID),
         }
+      }
+
+      // Keep automatic titles for free Zen sessions off the paid nano models.
+      const current = selected && provider.models[selected]
+      if (
+        providerID === ProviderV2.ID.opencode &&
+        current &&
+        current.id.endsWith("-free") &&
+        current.cost.input === 0 &&
+        current.cost.output === 0
+      ) {
+        return current
       }
 
       // TODO: Remove these provider-specific assumptions once model syncing reliably reports available deployments.

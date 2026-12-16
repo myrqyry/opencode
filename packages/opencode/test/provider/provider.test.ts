@@ -704,6 +704,29 @@ it.instance(
   },
 )
 
+it.instance(
+  "getSmallModel keeps automatic Zen titles on the selected free model",
+  Effect.gen(function* () {
+    const model = yield* Provider.use.getSmallModel(ProviderV2.ID.opencode, ModelV2.ID.make("test-free"))
+    expect(model?.id).toBe(ModelV2.ID.make("test-free"))
+    const paid = yield* Provider.use.getSmallModel(ProviderV2.ID.opencode, ModelV2.ID.make("test-paid"))
+    expect(paid?.id).toBe(ModelV2.ID.make("test-paid"))
+  }),
+  {
+    config: {
+      provider: {
+        opencode: {
+          options: { apiKey: "test-key" },
+          models: {
+            "test-free": { family: "test", cost: { input: 0, output: 0 } },
+            "test-paid": { family: "gpt-nano", cost: { input: 1, output: 1 }, release_date: "2030-01-01" },
+          },
+        },
+      },
+    },
+  },
+)
+
 it.instance("getSmallModel returns appropriate small model", () =>
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
