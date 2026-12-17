@@ -35,6 +35,7 @@ type ModelSelectorRow =
 
 const modelKey = (model: ModelItem) => `${model.provider.id}:${model.id}`
 const manageKey = "action:manage"
+const antigravityKey = "action:antigravity"
 
 const sortModelGroups = (a: { category: string; items: ModelItem[] }, b: { category: string; items: ModelItem[] }) => {
   const aIndex = popularProviders.indexOf(a.category)
@@ -231,6 +232,7 @@ export function ModelSelectorPopoverV2(props: {
   model?: ModelState
   trigger: ModelSelectorTrigger
   onManage?: () => void
+  onAntigravity?: () => void
   onClose?: () => void
 }) {
   const dialog = useDialog()
@@ -257,6 +259,7 @@ export function ModelSelectorPopoverV2(props: {
         })
       }}
       onClose={() => props.onClose?.()}
+      onAntigravity={props.onAntigravity}
     />
   )
 }
@@ -307,6 +310,7 @@ function ModelSelectorPopoverV2View(props: {
   current: () => string | undefined
   select: (item: ModelItem) => void
   onManage: () => void
+  onAntigravity?: () => void
   onClose: () => void
 }) {
   const language = useLanguage()
@@ -343,7 +347,8 @@ function ModelSelectorPopoverV2View(props: {
     }
     return ""
   })
-  const keys = () => [...models().map(modelKey), manageKey]
+  const showAntigravity = () => !!props.onAntigravity && matchesModelSearch(store.search, [language.t("antigravity.title"), "agy"])
+  const keys = () => [...models().map(modelKey), ...(showAntigravity() ? [antigravityKey] : []), manageKey]
   const initialActive = () => {
     const selected = props.current()
     const options = keys()
@@ -395,12 +400,18 @@ function ModelSelectorPopoverV2View(props: {
     setOpen(false)
     dismiss.afterClose(props.onManage)
   }
+  const openAntigravity = () => {
+    dismiss.preventTriggerRestore()
+    setOpen(false)
+    dismiss.afterClose(() => props.onAntigravity?.())
+  }
   const selectActive = () => {
     const item = models().find((item) => modelKey(item) === store.active)
     if (item) {
       selectModel(item)
       return
     }
+    if (store.active === antigravityKey && showAntigravity()) openAntigravity()
     if (store.active === manageKey) manage()
   }
   const moveActive = (delta: number) => {
@@ -415,7 +426,8 @@ function ModelSelectorPopoverV2View(props: {
   }
   const setSearch = (value: string) => {
     const first = props.models(value)[0]
-    setStore({ search: value, active: first ? modelKey(first) : manageKey })
+    setStore("search", value)
+    setStore("active", first ? modelKey(first) : showAntigravity() ? antigravityKey : manageKey)
     if (scrollElement) scrollElement.scrollTop = 0
     setStore("scrollTop", 0)
     queueMicrotask(() => first && scrollModelIntoView(modelKey(first)))
@@ -587,6 +599,19 @@ function ModelSelectorPopoverV2View(props: {
           </ScrollView>
           <div class="h-px bg-v2-border-border-muted" />
           <div class="flex flex-col p-0.5">
+            <Show when={showAntigravity()}>
+              <MenuV2.Item
+                data-option-key={antigravityKey}
+                classList={{ "!bg-v2-overlay-simple-overlay-hover": store.active === antigravityKey }}
+                onMouseEnter={() => {
+                  setStore("active", antigravityKey)
+                  setTimeout(() => searchRef?.focus())
+                }}
+                onSelect={openAntigravity}
+              >
+                <span class="min-w-0 flex-1 truncate leading-5">{language.t("antigravity.title")}</span>
+              </MenuV2.Item>
+            </Show>
             <MenuV2.Item
               data-option-key={manageKey}
               classList={{ "!bg-v2-overlay-simple-overlay-hover": store.active === manageKey }}

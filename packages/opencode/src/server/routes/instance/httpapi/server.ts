@@ -70,6 +70,7 @@ import { lazy } from "@/util/lazy"
 import { CorsConfig, isAllowedCorsOrigin, type CorsOptions } from "@opencode-ai/server/cors"
 import { serveUIEffect } from "@/server/shared/ui"
 import { ServerAuth } from "@/server/auth"
+import { antigravityRoute } from "./antigravity"
 import { InstanceHttpApi, RootHttpApi } from "./api"
 import { Api } from "@opencode-ai/server/api"
 import { PublicApi } from "./public"
@@ -279,6 +280,10 @@ export function createRoutes(
     ptyConnectApiRoutes,
     instanceRoutes,
     serverRoutes,
+    antigravityRoute({
+      binary: process.env.OPENCODE_ANTIGRAVITY_CLI,
+      profile: process.env.OPENCODE_ANTIGRAVITY_PROFILE,
+    }).pipe(Layer.provide([authOnlyRouterLayer, ServerAuth.Config.layer])),
     docRoute,
     uiRoute,
   ).pipe(

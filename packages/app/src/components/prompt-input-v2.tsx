@@ -7,6 +7,7 @@ import { KeybindV2 } from "@opencode-ai/ui/v2/keybind-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
 import type { ReferenceInfo } from "@opencode-ai/sdk/v2/client"
 import { createEffect, createMemo, on, Show, type Accessor } from "solid-js"
+import { useAntigravityLauncher } from "@/components/dialog-antigravity"
 import { ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
 import { DialogSelectModelUnpaidV2 } from "@/components/dialog-select-model-unpaid-v2"
 import type { PromptInputProps } from "@/components/prompt-input/contracts"
@@ -53,6 +54,7 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
   const server = useServer()
   const sdk = useSDK()
   const tabs = useTabs()
+  const antigravity = useAntigravityLauncher(sdk)
 
   return (
     <div class="flex flex-col gap-3">
@@ -73,8 +75,11 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
             providerID={() => props.controller.model.selection.current()?.provider?.id}
             modelName={() => props.controller.model.selection.current()?.name ?? language.t("dialog.model.select.title")}
             onClose={props.controller.restoreFocus}
+            onAntigravity={antigravity()}
             onUnpaidClick={() =>
-              dialog.show(() => <DialogSelectModelUnpaidV2 model={props.controller.model.selection} />)
+              dialog.show(() => (
+                <DialogSelectModelUnpaidV2 model={props.controller.model.selection} onAntigravity={antigravity()} />
+              ))
             }
             onManage={() =>
               tabs.openWorkspaceTab({ server: server.key, directory: sdk().directory, view: "models" })
@@ -486,6 +491,7 @@ function PromptInputV2ModelControl(props: {
   modelName: Accessor<string>
   onClose: () => void
   onUnpaidClick: () => void
+  onAntigravity?: () => void
   onManage: () => void
 }) {
   const shouldAnimate = createMemo<boolean>((previous) => previous ?? props.loading)
@@ -553,6 +559,7 @@ function PromptInputV2ModelControl(props: {
             )}
             onClose={props.onClose}
             onManage={props.onManage}
+            onAntigravity={props.onAntigravity}
           />
         </Show>
       </TooltipV2>

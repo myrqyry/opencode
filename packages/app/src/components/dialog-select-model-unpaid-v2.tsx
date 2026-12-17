@@ -16,7 +16,7 @@ type ModelState = ReturnType<typeof useLocal>["model"]
 const featuredProviders = ["opencode", "opencode-go", "openai", "anthropic", "google", "github-copilot"]
 const displayModelName = (name: string) => name.replace(/\s+(?:\(free\)|free)$/i, "")
 
-export const DialogSelectModelUnpaidV2: Component<{ model?: ModelState }> = (props) => {
+export const DialogSelectModelUnpaidV2: Component<{ model?: ModelState; onAntigravity?: () => void }> = (props) => {
   const local = useLocal()
   const model = props.model ?? local.model
   const dialog = useDialog()
@@ -76,6 +76,11 @@ export const DialogSelectModelUnpaidV2: Component<{ model?: ModelState }> = (pro
       </DialogHeader>
       <DialogBody class="max-h-[calc(100vh_-_68px)] min-h-0 flex-none gap-0 overflow-y-auto px-2 pb-2">
         <div ref={listEl} class="flex min-h-0 flex-col">
+          <Show when={props.onAntigravity}>
+            <button type="button" class="rounded-md px-3 py-2 text-left hover:bg-v2-overlay-simple-overlay-hover" onClick={() => props.onAntigravity?.()}>
+              {language.t("antigravity.title")}
+            </button>
+          </Show>
           <div data-section="free-models" class="flex w-full flex-col items-start pb-3">
             <div class="flex h-8 w-full flex-none select-none flex-row items-center px-3 pb-2">
               <div class="flex h-5 items-center text-[13px] font-[440] leading-5 tracking-[-0.04px] text-v2-text-text-muted [font-family:var(--v2-font-family-sans)] [font-variant-numeric:tabular-nums] [font-variation-settings:'slnt'_0]">
