@@ -271,6 +271,7 @@ const app = LayerNode.group([
 
 export function createRoutes(
   corsOptions?: CorsOptions,
+  antigravityLoopbackPort?: number,
 ): Layer.Layer<never, EffectConfig.ConfigError, RouteRequirements> {
   const locationServiceMapV2 = buildLocationServiceMap()
 
@@ -283,6 +284,7 @@ export function createRoutes(
     antigravityRoute({
       binary: process.env.OPENCODE_ANTIGRAVITY_CLI,
       profile: process.env.OPENCODE_ANTIGRAVITY_PROFILE,
+      loopbackPort: antigravityLoopbackPort,
     }).pipe(Layer.provide([authOnlyRouterLayer, ServerAuth.Config.layer])),
     docRoute,
     uiRoute,

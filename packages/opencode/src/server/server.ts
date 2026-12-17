@@ -98,7 +98,9 @@ const listenEffect: (opts: ListenOptions) => Effect.Effect<EffectListener, unkno
 )
 
 function listenerLayer(opts: ListenOptions, port: number) {
-  return HttpRouter.serve(HttpApiApp.createRoutes(opts), {
+  // The passwordless agent is only available on an explicitly bound, fixed loopback port.
+  const antigravityLoopbackPort = opts.hostname === "127.0.0.1" && port > 0 ? port : undefined
+  return HttpRouter.serve(HttpApiApp.createRoutes(opts, antigravityLoopbackPort), {
     middleware: disposeMiddleware,
     disableLogger: true,
     disableListenLog: true,

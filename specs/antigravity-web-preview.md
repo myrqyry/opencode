@@ -4,9 +4,10 @@ In the V2 Web UI, open the model picker and choose **Antigravity agent**. The en
 
 The Web UI and backend must be served from the same origin. Before launching the backend, configure:
 
-- `OPENCODE_SERVER_PASSWORD`: the private OpenCode server password. Use loopback or HTTPS, not a public plain-HTTP listener.
 - `OPENCODE_ANTIGRAVITY_CLI`: the absolute path from `command -v agy` on the backend host.
 - `OPENCODE_ANTIGRAVITY_PROFILE`: an absolute path to a private directory dedicated to this Antigravity integration. Do not point at a CLI profile with broad standing grants.
+
+For passwordless access, launch the server with `--hostname 127.0.0.1 --port 4198` (or another fixed port) and open `http://127.0.0.1:4198` on that desktop. The literal loopback address is required: neither a wildcard listener nor a different hostname enables passwordless access. To use a non-loopback listener, configure `OPENCODE_SERVER_PASSWORD` and serve the Web UI over HTTPS.
 
 Build the local `packages/app` with `bun run build` and serve it from the fork's backend using `OPENCODE_WEB_UI_DIR`. The entry remains hidden when the integration is disabled or when connected to a different server origin. If prompted to authenticate in Antigravity, use the official CLI on the backend host:
 

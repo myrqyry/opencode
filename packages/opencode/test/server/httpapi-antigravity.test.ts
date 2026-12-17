@@ -95,3 +95,42 @@ for await (const line of console) {
     await rm(root, { recursive: true, force: true })
   }
 }, 15_000)
+
+test("passwordless ACP requires the fixed local listener, canonical Host, and matching browser Origin", async () => {
+  const auth = ServerAuth.Config.configLayer({ password: Option.none(), username: "opencode" })
+  const config = { binary: process.execPath, profile: tmpdir() }
+  const passwordless = (loopbackPort?: number) =>
+    HttpRouter.toWebHandler(antigravityRoute({ ...config, loopbackPort }).pipe(Layer.provide(auth)), {
+      disableLogger: true,
+    })
+  const untrusted = passwordless()
+  const local = passwordless(4198)
+  const address = "http://127.0.0.1:4198/internal/antigravity"
+  const post = (host: string, origin: string, site = "same-origin") =>
+    local.handler(
+      new Request(address, {
+        method: "POST",
+        body: "{}",
+        headers: {
+          host,
+          origin,
+          "content-type": "application/json",
+          "content-length": "2",
+          "sec-fetch-site": site,
+        },
+      }),
+    )
+  try {
+    const request = (host: string) => new Request(address, { headers: { host } })
+    expect((await untrusted.handler(request("127.0.0.1:4198"))).status).toBe(404)
+    expect((await local.handler(request("127.0.0.1:4198"))).status).toBe(200)
+    expect((await local.handler(request("localhost:4198"))).status).toBe(404)
+    expect((await local.handler(request("attacker.example:4198"))).status).toBe(404)
+    expect((await post("attacker.example:4198", "http://attacker.example:4198")).status).toBe(403)
+    expect((await post("127.0.0.1:4198", "http://attacker.example:4198")).status).toBe(403)
+    expect((await post("127.0.0.1:4198", "http://127.0.0.1:4198", "cross-site")).status).toBe(403)
+    expect((await post("127.0.0.1:4198", "http://127.0.0.1:4198")).status).toBe(400)
+  } finally {
+    await Promise.all([untrusted.dispose(), local.dispose()])
+  }
+})

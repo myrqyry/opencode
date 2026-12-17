@@ -11,21 +11,33 @@ import { ServerAuth } from "@/server/auth"
 type Reply = { token?: string; text?: string; stopped?: string; error?: string }
 type Active = ReturnType<typeof startAgent>
 
-export const antigravityRoute = (options: { binary?: string; profile?: string }) =>
+export const antigravityRoute = (options: { binary?: string; profile?: string; loopbackPort?: number }) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const auth = yield* ServerAuth.Config
       const { binary, profile } = options
-      const enabled = binary && profile && isAbsolute(binary) && isAbsolute(profile) && ServerAuth.required(auth)
+      const passwordProtected = ServerAuth.required(auth)
+      const loopbackHost = options.loopbackPort ? `127.0.0.1:${options.loopbackPort}` : undefined
+      const enabled =
+        binary && profile && isAbsolute(binary) && isAbsolute(profile) && (passwordProtected || loopbackHost)
       const respond = (body: Reply, status = 200) =>
         HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } })
-      yield* router.add("GET", "/internal/antigravity", () => Effect.succeed(enabled ? respond({}) : respond({}, 404)))
+      yield* router.add("GET", "/internal/antigravity", (request) =>
+        Effect.succeed(
+          enabled && (passwordProtected || request.headers.host === loopbackHost) ? respond({}) : respond({}, 404),
+        ),
+      )
       if (!enabled) return
       let active: Active | undefined
       yield* Effect.addFinalizer(() => Effect.sync(() => active?.close()))
       yield* router.add("POST", "/internal/antigravity", (request) =>
         Effect.gen(function* () {
           if (request.headers["sec-fetch-site"] !== "same-origin" || request.headers["sec-fetch-mode"] === "navigate")
+            return respond({ error: "forbidden" }, 403)
+          if (
+            !passwordProtected &&
+            (request.headers.host !== loopbackHost || request.headers.origin !== `http://${loopbackHost}`)
+          )
             return respond({ error: "forbidden" }, 403)
           if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] ?? ""))
             return respond({ error: "badRequest" }, 415)
