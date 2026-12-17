@@ -66,6 +66,8 @@ import { SessionProjector } from "@opencode-ai/core/session/projector"
 import { SessionV2 } from "@opencode-ai/core/session"
 import { SessionExecution } from "@opencode-ai/core/session/execution"
 import * as SessionExecutionLocal from "@opencode-ai/core/session/execution/local"
+import { Global } from "@opencode-ai/core/global"
+import { join } from "node:path"
 import { lazy } from "@/util/lazy"
 import { CorsConfig, isAllowedCorsOrigin, type CorsOptions } from "@opencode-ai/server/cors"
 import { serveUIEffect } from "@/server/shared/ui"
@@ -271,7 +273,7 @@ const app = LayerNode.group([
 
 export function createRoutes(
   corsOptions?: CorsOptions,
-  antigravityLoopbackPort?: number,
+  listenerPort?: number,
 ): Layer.Layer<never, EffectConfig.ConfigError, RouteRequirements> {
   const locationServiceMapV2 = buildLocationServiceMap()
 
@@ -284,7 +286,8 @@ export function createRoutes(
     antigravityRoute({
       binary: process.env.OPENCODE_ANTIGRAVITY_CLI,
       profile: process.env.OPENCODE_ANTIGRAVITY_PROFILE,
-      loopbackPort: antigravityLoopbackPort,
+      loopbackPort: listenerPort,
+      configFile: join(Global.Path.config, "antigravity-web.json"),
     }).pipe(Layer.provide([authOnlyRouterLayer, ServerAuth.Config.layer])),
     docRoute,
     uiRoute,

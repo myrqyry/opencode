@@ -3,6 +3,8 @@ export const previewEnglish = {
   "antigravity.title": "Antigravity agent",
   "antigravity.description":
     "Runs a separate Google Antigravity session in this workspace. New permission requests are declined.",
+  "antigravity.model": "Antigravity model",
+  "antigravity.modelUnavailable": "Antigravity no longer offers that model in this session.",
   "antigravity.prompt": "Message Antigravity",
   "antigravity.waiting": "Antigravity is working…",
   "antigravity.noReply": "Antigravity returned no text.",

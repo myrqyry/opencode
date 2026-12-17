@@ -1,30 +1,40 @@
-import { ClientSideConnection, ndJsonStream } from "@agentclientprotocol/sdk"
+import { ClientSideConnection, ndJsonStream, type SessionConfigOption } from "@agentclientprotocol/sdk"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute } from "node:path"
 import { Writable } from "node:stream"
-import { Effect } from "effect"
-import { HttpRouter, HttpServerResponse } from "effect/unstable/http"
+import { Effect, Option } from "effect"
+import { HttpRouter, HttpServerResponse, type HttpServerRequest } from "effect/unstable/http"
 import { ServerAuth } from "@/server/auth"
 
-type Reply = { token?: string; text?: string; stopped?: string; error?: string }
+type Models = { current: string; choices: { id: string; name: string }[] }
+type ModelOption = Models & { configId: string }
+type Reply = { token?: string; text?: string; stopped?: string; error?: string; models?: Models }
 type Active = ReturnType<typeof startAgent>
 
-export const antigravityRoute = (options: { binary?: string; profile?: string; loopbackPort?: number }) =>
+export const antigravityRoute = (options: {
+  binary?: string
+  profile?: string
+  loopbackPort?: number
+  configFile?: string
+}) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const auth = yield* ServerAuth.Config
-      const { binary, profile } = options
+      const config = yield* Effect.promise(() => readConfig(options.configFile))
+      const binary = options.binary ?? config?.binary
+      const profile = options.profile ?? config?.profile
       const passwordProtected = ServerAuth.required(auth)
-      const loopbackHost = options.loopbackPort ? `127.0.0.1:${options.loopbackPort}` : undefined
       const enabled =
-        binary && profile && isAbsolute(binary) && isAbsolute(profile) && (passwordProtected || loopbackHost)
+        binary && profile && isAbsolute(binary) && isAbsolute(profile) && (passwordProtected || options.loopbackPort)
       const respond = (body: Reply, status = 200) =>
         HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } })
       yield* router.add("GET", "/internal/antigravity", (request) =>
         Effect.succeed(
-          enabled && (passwordProtected || request.headers.host === loopbackHost) ? respond({}) : respond({}, 404),
+          enabled && (passwordProtected || localRequest(request, options.loopbackPort))
+            ? respond({})
+            : respond({}, 404),
         ),
       )
       if (!enabled) return
@@ -36,7 +46,8 @@ export const antigravityRoute = (options: { binary?: string; profile?: string; l
             return respond({ error: "forbidden" }, 403)
           if (
             !passwordProtected &&
-            (request.headers.host !== loopbackHost || request.headers.origin !== `http://${loopbackHost}`)
+            (!localRequest(request, options.loopbackPort) ||
+              request.headers.origin !== `http://${request.headers.host}`)
           )
             return respond({ error: "forbidden" }, 403)
           if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] ?? ""))
@@ -66,6 +77,14 @@ export const antigravityRoute = (options: { binary?: string; profile?: string; l
             agent.close()
             return respond({})
           }
+          if (input.action === "model" && "model" in input && typeof input.model === "string") {
+            const model = input.model
+            const result = yield* Effect.promise((signal) => agent.setModel(model, signal))
+            return respond(
+              result,
+              result.error === "unknownModel" ? 400 : result.error === "busy" ? 409 : result.error ? 502 : 200,
+            )
+          }
           if (
             input.action !== "prompt" ||
             !("text" in input) ||
@@ -81,6 +100,43 @@ export const antigravityRoute = (options: { binary?: string; profile?: string; l
       )
     }),
   )
+
+async function readConfig(configFile?: string) {
+  if (!configFile) return
+  const file = Bun.file(configFile)
+  if (!(await file.exists()) || file.size > 16_384) return
+  const data: unknown = await file.json().catch(() => undefined)
+  if (!data || typeof data !== "object" || !("binary" in data) || !("profile" in data)) return
+  if (typeof data.binary !== "string" || typeof data.profile !== "string") return
+  return { binary: data.binary, profile: data.profile }
+}
+
+function localRequest(request: HttpServerRequest.HttpServerRequest, port?: number) {
+  if (!port || ![`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host ?? "")) return false
+  if (
+    request.headers.forwarded ||
+    request.headers["x-forwarded-for"] ||
+    request.headers["x-forwarded-host"] ||
+    request.headers["x-forwarded-proto"]
+  )
+    return false
+  const peer = Option.getOrUndefined(request.remoteAddress)
+  return peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1"
+}
+
+function modelOptions(options: readonly SessionConfigOption[] | null | undefined): ModelOption | undefined {
+  const model = options?.find((item) => item.type === "select" && (item.category === "model" || item.id === "model"))
+  if (model?.type !== "select") return
+  const choices = model.options
+    .flatMap((entry) => ("value" in entry ? [entry] : entry.options))
+    .slice(0, 100)
+    .map((entry) => ({ id: entry.value, name: entry.name }))
+  return { configId: model.id, current: model.currentValue, choices }
+}
+
+function publicModels(model: ModelOption | undefined): Models | undefined {
+  return model && { current: model.current, choices: model.choices }
+}
 
 function startAgent(binary: string, profile: string, cwd: string, release: () => void) {
   const token = randomUUID()
@@ -104,6 +160,8 @@ function startAgent(binary: string, profile: string, cwd: string, release: () =>
   let closed = false
   let session: string | undefined
   let output: string | undefined
+  let models: ModelOption | undefined
+  let choosing = false
   let idle: ReturnType<typeof setTimeout> | undefined
   const close = () => {
     if (closed) return
@@ -128,12 +186,9 @@ function startAgent(binary: string, profile: string, cwd: string, release: () =>
         return { outcome: { outcome: "cancelled" } }
       },
       async sessionUpdate({ sessionId, update }) {
-        if (
-          sessionId !== session ||
-          output === undefined ||
-          update.sessionUpdate !== "agent_message_chunk" ||
-          update.content.type !== "text"
-        )
+        if (sessionId !== session) return
+        if (update.sessionUpdate === "config_option_update") models = modelOptions(update.configOptions)
+        if (output === undefined || update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text")
           return
         if (output.length + update.content.text.length > 160_000) {
           close()
@@ -199,20 +254,41 @@ function startAgent(binary: string, profile: string, cwd: string, release: () =>
           close()
           return { error: "failed" }
         }
-        session = (await connection.newSession({ cwd, mcpServers: [] })).sessionId
+        const opened = await connection.newSession({ cwd, mcpServers: [] })
+        session = opened.sessionId
+        models = modelOptions(opened.configOptions)
         keep()
-        return { token }
+        return { token, models: publicModels(models) }
       }),
+    async setModel(model: string, signal: AbortSignal): Promise<Reply> {
+      if (closed || !session) return { error: "closed" }
+      if (output !== undefined || choosing) return { error: "busy" }
+      if (!models || !models.choices.some((choice) => choice.id === model)) return { error: "unknownModel" }
+      const sessionId = session
+      const configId = models.configId
+      choosing = true
+      clearTimeout(idle)
+      try {
+        return await run(signal, 20_000, async () => {
+          const changed = await connection.setSessionConfigOption({ sessionId, configId, value: model })
+          models = modelOptions(changed.configOptions)
+          return { models: publicModels(models) }
+        })
+      } finally {
+        choosing = false
+        keep()
+      }
+    },
     async prompt(text: string, signal: AbortSignal): Promise<Reply> {
       if (closed || !session) return { error: "closed" }
-      if (output !== undefined) return { error: "busy" }
+      if (output !== undefined || choosing) return { error: "busy" }
       const sessionId = session
       output = ""
       clearTimeout(idle)
       try {
         return await run(signal, 120_000, async () => {
           const result = await connection.prompt({ sessionId, prompt: [{ type: "text", text }] })
-          return { text: output, stopped: result.stopReason }
+          return { text: output, stopped: result.stopReason, models: publicModels(models) }
         })
       } finally {
         output = undefined
