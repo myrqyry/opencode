@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Preserve the source root when a user installs this as a symlink.
+script_path="${BASH_SOURCE[0]}"
+while [[ -L "$script_path" ]]; do
+  script_dir="$(cd -P "$(dirname "$script_path")" && pwd)"
+  target="$(readlink "$script_path")"
+  if [[ "$target" == /* ]]; then
+    script_path="$target"
+  else
+    script_path="$script_dir/$target"
+  fi
+done
+repo_dir="$(cd -P "$(dirname "$script_path")" && pwd)"
+
+bun_bin="$(command -v bun 2>/dev/null || true)"
+if [[ -z "$bun_bin" && -n "${BUN_INSTALL:-}" && -x "$BUN_INSTALL/bin/bun" ]]; then
+  bun_bin="$BUN_INSTALL/bin/bun"
+fi
+if [[ -z "$bun_bin" && -x "$HOME/.bun/bin/bun" ]]; then
+  bun_bin="$HOME/.bun/bin/bun"
+fi
+if [[ -z "$bun_bin" ]]; then
+  echo "ocode: Bun was not found." >&2
+  exit 127
+fi
+
+# Keep the legacy ocode namespace. Never inherit a stock config/DB override.
+export OPENCODE_APP_NAME=ocode
+export OPENCODE_DISABLE_AUTOUPDATE=1
+unset OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_DB
+
+if [[ "${1:-}" == web || "${1:-}" == serve ]]; then
+  command="$1"
+  if (( $# != 1 )); then
+    echo "Usage: OCODE_SERVER_PORT=0 ./ocode $command (loopback only)" >&2
+    exit 2
+  fi
+  port="${OCODE_SERVER_PORT:-0}"
+  if [[ ! "$port" =~ ^(0|[1-9][0-9]{0,4})$ ]] || (( port > 65535 )); then
+    echo "ocode: OCODE_SERVER_PORT must be 0–65535." >&2
+    exit 2
+  fi
+
+  ui_dir="${OCODE_WEB_UI_DIR:-$repo_dir/packages/app/dist}"
+  if [[ ! -f "$ui_dir/index.html" ]]; then
+    echo "ocode: no local web build at $ui_dir. Run bun run --cwd packages/app build from the repo root." >&2
+    exit 2
+  fi
+  export OPENCODE_WEB_UI_DIR="$(cd -P "$ui_dir" && pwd)"
+  set -- "$command" --hostname 127.0.0.1 --no-mdns --port "$port"
+fi
+
+exec "$bun_bin" run --cwd "$repo_dir/packages/opencode" --conditions=browser src/index.ts "$@"

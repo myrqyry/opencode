@@ -97,6 +97,17 @@ OPENCODE_INSTALL_DIR=/usr/local/bin curl -fsSL https://opencode.ai/install | bas
 XDG_BIN_DIR=$HOME/.local/bin curl -fsSL https://opencode.ai/install | bash
 ```
 
+### Local web launcher for this fork
+
+From this source checkout, run `bun run --cwd packages/app build` and then `./ocode web`.
+The launcher opens the built UI from the same loopback server as the API. Use `./ocode serve`
+to leave the browser closed, or set `OCODE_SERVER_PORT` to keep a fixed local URL. If the UI
+build is missing, the command stops instead of opening an upstream-hosted UI.
+
+The launcher uses the `ocode` XDG profile rather than the ordinary OpenCode profile.
+An existing `ocode` profile can contain a database from an older version: back it up and
+check migration compatibility before replacing an installed launcher.
+
 ### Agents
 
 OpenCode includes two built-in agents you can switch between with the `Tab` key.
