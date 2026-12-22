@@ -27,6 +27,7 @@ if [[ -z "$bun_bin" ]]; then
 fi
 
 # Keep the legacy ocode namespace. Never inherit a stock config/DB override.
+export OPENCODE_SCRIPT_NAME=ocode
 export OPENCODE_APP_NAME=ocode
 export OPENCODE_DISABLE_AUTOUPDATE=1
 unset OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_DB
