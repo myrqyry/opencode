@@ -13,6 +13,7 @@ import { Config } from "@/config/config"
 import { Workspace } from "@/control-plane/workspace"
 import { Env } from "@/env"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { TrajectoryRecorder } from "@/trajectory/recorder"
 import { Format } from "@/format"
 import { Git } from "@/git"
 import { Installation } from "@/installation"
@@ -241,6 +242,7 @@ const app = LayerNode.group([
   BackgroundJob.node,
   RuntimeFlags.node,
   EventV2Bridge.node,
+  TrajectoryRecorder.node,
   SessionRunState.node,
   SessionProcessor.node,
   SessionCompaction.node,
