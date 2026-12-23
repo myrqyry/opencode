@@ -1,4 +1,5 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { NamedError } from "@opencode-ai/core/util/error"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Image } from "@/image/image"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
@@ -113,12 +114,31 @@ const layer = Layer.effect(
         reasoningMap: {},
       }
       let aborted = false
+      let toolDispatched = false
 
       const parse = (e: unknown) =>
         MessageV2.fromError(e, {
           providerID: input.model.providerID,
           aborted,
         })
+
+      function withReplayWarning(failure: ReturnType<typeof parse>) {
+        const notice = " A tool may already have executed. Verify the tool outcome before retrying."
+        if (SessionV1.APIError.isInstance(failure))
+          return new SessionV1.APIError({
+            ...failure.data,
+            message: failure.data.message + notice,
+            isRetryable: false,
+          }).toObject()
+        if (SessionV1.ContextOverflowError.isInstance(failure))
+          return new SessionV1.ContextOverflowError({
+            ...failure.data,
+            message: failure.data.message + notice,
+          }).toObject()
+        if (NamedError.Unknown.isInstance(failure))
+          return new NamedError.Unknown({ ...failure.data, message: failure.data.message + notice }).toObject()
+        return failure
+      }
 
       const settleToolCall = Effect.fn("SessionProcessor.settleToolCall")(function* (toolCallID: string) {
         const done = ctx.toolcalls[toolCallID]?.done
@@ -329,6 +349,8 @@ const layer = Layer.effect(
           }
 
           case "tool-call": {
+            // Hosted tools may already have acted when this event arrives.
+            toolDispatched = true
             if (ctx.assistantMessage.summary) {
               throw new Error(`Tool call not allowed while generating summary: ${value.name}`)
             }
@@ -617,9 +639,10 @@ const layer = Layer.effect(
           error: errorMessage(e),
           stack: e instanceof Error ? e.stack : undefined,
         })
-        const error = parse(e)
+        const failure = parse(e)
+        const error = toolDispatched ? withReplayWarning(failure) : failure
         if (SessionV1.ContextOverflowError.isInstance(error)) {
-          if ((yield* config.get()).compaction?.auto === false && !ctx.assistantMessage.summary) {
+          if (toolDispatched || ((yield* config.get()).compaction?.auto === false && !ctx.assistantMessage.summary)) {
             ctx.assistantMessage.error = error
             ctx.assistantMessage.finish = "error"
             yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error })
@@ -646,12 +669,30 @@ const layer = Layer.effect(
         ctx.needsCompaction = false
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
 
+        // The AI SDK can invoke the executor before the corresponding stream
+        // event reaches this processor. Mark the actual invocation as well.
+        // Retrying the original provider request cannot reconcile tool effects.
+        const tools = Object.fromEntries(
+          Object.entries(streamInput.tools).map(([name, item]) => [
+            name,
+            item.execute
+              ? {
+                  ...item,
+                  execute: (...args: Parameters<NonNullable<typeof item.execute>>) => {
+                    toolDispatched = true
+                    return item.execute!(...args)
+                  },
+                }
+              : item,
+          ]),
+        )
+
         return yield* Effect.gen(function* () {
           yield* Effect.gen(function* () {
             ctx.currentText = undefined
             ctx.reasoningMap = {}
             yield* status.set(ctx.sessionID, { type: "busy" })
-            const stream = llm.stream(streamInput)
+            const stream = llm.stream({ ...streamInput, tools })
 
             yield* stream.pipe(
               Stream.tap((event) => handleEvent(event)),
@@ -674,6 +715,7 @@ const layer = Layer.effect(
             Effect.retry(
               SessionRetry.policy({
                 provider: input.model.providerID,
+                canRetry: () => !toolDispatched,
                 parse,
                 set: (info) => {
                   return status.set(ctx.sessionID, {

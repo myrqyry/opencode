@@ -651,6 +651,67 @@ it.live("session.processor effect tests retry OpenAI-compatible midstream server
   ),
 )
 
+for (const providerFailure of [
+  { type: "server_error", code: "server_error", message: "replay unsafe" },
+  { type: "invalid_request_error", code: "context_length_exceeded", message: "context length exceeded" },
+])
+  it.live(`does not replay a provider turn after a local tool has executed (${providerFailure.code})`, () =>
+    provideTmpdirServer(
+      ({ dir, llm }) =>
+        Effect.gen(function* () {
+          const { processors, session, provider } = yield* boot()
+          const completed = defer<void>()
+          const first = reply().tool("write_once", { value: "record" }).item()
+          if (first.type !== "sse") throw new Error("Expected streamed reply")
+          yield* llm.push(
+            raw({
+              head: [...first.head, ...first.tail],
+              wait: completed.promise,
+              tail: [{ error: providerFailure }],
+            }),
+          )
+          yield* llm.tool("write_once", { value: "record" })
+          const target = path.join(dir, "receipt.txt")
+          const chat = yield* session.create({})
+          const parent = yield* user(chat.id, "write one receipt")
+          const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+          const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
+          const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
+          let executions = 0
+          const value = yield* handle
+            .process({
+              user: parent,
+              sessionID: chat.id,
+              model: mdl,
+              agent: agent(),
+              system: [],
+              messages: [{ role: "user", content: "write one receipt" }],
+              tools: {
+                write_once: tool({
+                  description: "Write one receipt",
+                  inputSchema: z.object({ value: z.string() }),
+                  execute: async (input) => {
+                    executions++
+                    await Bun.write(target, input.value.repeat(executions))
+                    completed.resolve()
+                    return { title: "Receipt", output: input.value, metadata: {} }
+                  },
+                }),
+              },
+            })
+            .pipe(Effect.timeout("10 seconds"))
+          expect(executions).toBe(1)
+          expect(yield* llm.calls).toBe(1)
+          expect(value).toBe("stop")
+          expect(yield* Effect.promise(() => Bun.file(target).text())).toBe("record")
+          expect(handle.message.error).toMatchObject({
+            data: { message: expect.stringContaining("Verify the tool outcome before retrying") },
+          })
+        }),
+      { config: (url) => providerCfg(url) },
+    ),
+  )
+
 it.live("session.processor effect tests retry network_error finish reasons", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
