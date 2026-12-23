@@ -208,6 +208,11 @@ function selectBedrockMantleLanguageModel(sdk: BundledSDK, modelID: string) {
 
 function custom(dep: CustomDep): Record<string, CustomLoader> {
   return {
+    "local-moe": (provider) =>
+      Effect.promise(async () => {
+        const { ManagedLocalMoe } = await import("./managed-local-moe")
+        return { autoload: true, options: { fetch: ManagedLocalMoe.managedFetch(provider.options) } }
+      }),
     anthropic: () =>
       Effect.succeed({
         autoload: false,
