@@ -346,10 +346,15 @@ const layer = Layer.effect(
               }),
             )
           }
-          if (publisher.hasProviderError())
-            yield* withPublication(publisher.failUnsettledTools("Tool execution interrupted"))
-          if (stream._tag === "Success" && !publisher.hasProviderError())
-            yield* withPublication(publisher.failUnsettledTools("Provider did not return a tool result", true))
+          // The stream and local child executions are settled. Close even partial
+          // tool inputs before a queued or steered prompt can enter the next request.
+          yield* withPublication(
+            publisher.failUnsettledTools(
+              publisher.hasProviderError() || stream._tag === "Failure"
+                ? "Tool execution interrupted"
+                : "Provider did not return a tool result",
+            ),
+          )
           if (stream._tag === "Failure") return yield* Effect.failCause(stream.cause)
           if (settled._tag === "Failure" && Cause.hasInterrupts(settled.cause))
             return yield* Effect.failCause(settled.cause)

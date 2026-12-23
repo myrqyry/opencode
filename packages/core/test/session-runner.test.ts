@@ -462,7 +462,10 @@ const fragmentFixture = (kind: FragmentKind, id: string, chunks: readonly string
         delta: SessionEvent.Tool.Input.Delta,
         partialEvents,
         completeEvents: [...partialEvents, LLMEvent.toolInputEnd({ id, name: "echo" })],
-        expectedAssistant: { type: "assistant", content: [expectedContent] },
+        expectedAssistant: {
+          type: "assistant",
+          content: [{ type: "tool", id, state: { status: "error" } }],
+        },
         expectedContent,
       }
     }
@@ -518,7 +521,11 @@ const verifyPartialFlushOnFailure = (kind: FragmentKind) =>
         type: "assistant",
         finish: "error",
         error: { type: "unknown", message: "Provider unavailable" },
-        content: [fixture.expectedContent],
+        content: [
+          kind === "tool input"
+            ? { type: "tool", id: fragmentID(kind, "partial"), state: { status: "error" } }
+            : fixture.expectedContent,
+        ],
       },
     ])
   })
@@ -3337,6 +3344,47 @@ describe("SessionRunnerLLM", () => {
           type: "assistant",
           content: [{ type: "tool", id: "call-hosted-provider-error", state: { status: "error" } }],
         },
+      ])
+    }),
+  )
+
+  it.effect("pairs incomplete tool input before a queued continuation in the same drain", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Start tool input" }), resume: false })
+      yield* session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Continue after truncated stream" }),
+        delivery: "queue",
+        resume: false,
+      })
+      requests.length = 0
+      const executionCount = executions.length
+      responses = [
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.toolInputStart({ id: "call-incomplete", name: "echo" }),
+          LLMEvent.toolInputDelta({ id: "call-incomplete", name: "echo", text: '{"text":' }),
+        ],
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.stepFinish({ index: 0, reason: "stop" }),
+          LLMEvent.finish({ reason: "stop" }),
+        ],
+      ]
+
+      yield* session.resume(sessionID)
+      expect(executions.slice(executionCount)).toEqual([])
+      expect(requests).toHaveLength(2)
+      expect(requests[1]?.messages.map((message) => message.role)).toEqual(["user", "assistant", "tool", "user"])
+      expect(requests[1]?.messages[2]?.content).toMatchObject([{ type: "tool-result", id: "call-incomplete" }])
+      yield* replaySessionProjection(sessionID)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "Start tool input" },
+        { type: "assistant", content: [{ type: "tool", id: "call-incomplete", state: { status: "error" } }] },
+        { type: "user", text: "Continue after truncated stream" },
+        { type: "assistant" },
       ])
     }),
   )
