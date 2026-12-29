@@ -107,5 +107,11 @@ through the genuine OpenCode `read` tool after a one-time fixture-only
 permission, and returned the correct `MOE_READ_7391` with separate
 reasoning. The tool continuation reused 10,074 cached prompt tokens,
 processed 518 fresh tokens, and completed about six seconds after the
-read. Cold-start latency is still substantial; this is not a claim of
-interactive speed on the 80B/35B models or general coding accuracy.
+read. A separate next turn returned `5` in 4.03 seconds, with 10,332
+cached and 276 fresh input tokens. The active OpenCode local provider
+config was backed up, updated only in its local-moe entry, and the
+idle 4196 backend restarted; all three 24576-token entries were verified
+in the live provider catalog. The RAM-expert profile is selected for LFM.
+Cold-start latency remains substantial; the 80B and 35B models are not
+qualified by these 24B results. All 34 focused tests and package typecheck
+passed. No unrelated work was staged or pushed.
