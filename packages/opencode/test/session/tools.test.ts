@@ -1,4 +1,5 @@
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
+import { tool, jsonSchema } from "ai"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
@@ -17,6 +18,32 @@ import { Plugin } from "@/plugin"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Effect, Layer, Schema } from "effect"
 import { testEffect } from "../lib/effect"
+
+test("deferred local tools expose bounded search, require description and preserve original execution", async () => {
+  let calls = 0
+  const inner = tool({
+    description: "Find repository documents",
+    inputSchema: jsonSchema({ type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
+    execute: async (input) => {
+      calls++
+      return input
+    },
+  })
+  const deferred = SessionTools.deferredMcpTool({ lookup: inner }, [
+    { name: "repo", instructions: "Do lookup first", tools: ["lookup"] },
+  ])
+  const opts = { toolCallId: "test", messages: [] }
+  const call = (input: Record<string, unknown>) => deferred.execute!(input, opts)
+  const found = await call({ operation: "search", query: "repository" })
+  expect(JSON.stringify(found)).toContain("lookup")
+  await expect(call({ operation: "call", name: "lookup", arguments: { query: "x" } })).rejects.toThrow("Describe")
+  await expect(call({ operation: "describe", name: "__proto__" })).rejects.toThrow("Unknown")
+  const schema = await call({ operation: "describe", name: "lookup" })
+  expect(JSON.stringify(schema)).toContain("Do lookup first")
+  expect(calls).toBe(0)
+  expect(await call({ operation: "call", name: "lookup", arguments: { query: "x" } })).toEqual({ query: "x" })
+  expect(calls).toBe(1)
+})
 
 const callID = "call-test"
 const sessionID = SessionID.make("ses_test")

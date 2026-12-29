@@ -61,7 +61,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     abort: options.abortSignal!,
     messageID: input.processor.message.id,
     callID: options.toolCallId,
-    extra: { model: input.model, bypassAgentCheck: input.bypassAgentCheck, promptOps: input.promptOps },
+    extra: {
+      model: input.model,
+      bypassAgentCheck: input.bypassAgentCheck,
+      promptOps: input.promptOps,
+      skillRules: Permission.merge(input.agent.permission, input.session.permission ?? []),
+    },
     agent: input.agent.name,
     messages: input.messages,
     metadata: (val) =>
@@ -385,8 +390,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     })
   }
 
-  if (flags.experimentalCodeMode) return tools
+  if (flags.experimentalCodeMode && input.model.providerID !== "local-moe") return tools
 
+  const deferred: Record<string, AITool> = {}
   for (const [key, entry] of Object.entries(yield* mcp.tools())) {
     const item = McpCatalog.convertTool(entry.def, entry.client, entry.timeout)
     const execute = item.execute
@@ -486,11 +492,128 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           return output
         }),
       )
-    tools[key] = item
+    if (input.model.providerID === "local-moe") deferred[key] = item
+    else tools[key] = item
+  }
+  if (input.model.providerID === "local-moe") {
+    if (flags.experimentalCodeMode) delete tools.execute
+    const core = new Set([
+      "invalid",
+      "bash",
+      "shell",
+      "read",
+      "glob",
+      "grep",
+      "edit",
+      "write",
+      "apply_patch",
+      "skill",
+      "todowrite",
+      "question",
+      "StructuredOutput",
+    ])
+    for (const [key, item] of Object.entries(tools)) {
+      if (core.has(key)) continue
+      deferred[key] = item
+      delete tools[key]
+    }
+    const permitted = Permission.visibleTools(
+      deferred,
+      Permission.merge(input.agent.permission, input.session.permission ?? []),
+    )
+    const user = input.messages.findLast((message) => message.info.role === "user")?.info
+    if (user?.role === "user")
+      for (const key of Object.keys(permitted)) if (user.tools?.[key] === false) delete permitted[key]
+    const described = new Set(
+      input.messages.flatMap((message) =>
+        message.parts.flatMap((part) =>
+          part.type === "tool" &&
+          part.tool === "local_tool" &&
+          part.state.status === "completed" &&
+          part.state.input.operation === "describe" &&
+          typeof part.state.input.name === "string"
+            ? [part.state.input.name]
+            : [],
+        ),
+      ),
+    )
+    if (Object.keys(permitted).length)
+      tools.local_tool = deferredMcpTool(permitted, yield* mcp.instructions(), described)
   }
 
   return tools
 })
+
+export function deferredMcpTool(
+  catalog: Record<string, AITool>,
+  instructions: { name: string; instructions: string; tools: string[] }[],
+  described = new Set<string>(),
+) {
+  return tool({
+    description:
+      "Discover optional tools (including MCP and other helpers). Search by purpose, describe an exact tool name to see its full schema and instructions, then call with arguments.",
+    inputSchema: jsonSchema({
+      type: "object",
+      properties: {
+        operation: { type: "string", enum: ["search", "describe", "call"] },
+        query: { type: "string" },
+        name: { type: "string" },
+        arguments: { type: "object", additionalProperties: true },
+      },
+      required: ["operation"],
+      additionalProperties: false,
+    }),
+    async execute(raw, opts) {
+      const args = toRecord(raw)
+      if (args.operation === "search") {
+        const query = requiredString(args, "query").toLowerCase()
+        const terms = query.split(/\s+/).filter(Boolean)
+        const hits = Object.entries(catalog)
+          .map(([name, item]) => ({
+            name,
+            description: item.description ?? "",
+            score: terms.reduce(
+              (sum, term) =>
+                sum + (name.toLowerCase().includes(term) ? 5 : item.description?.toLowerCase().includes(term) ? 1 : 0),
+              0,
+            ),
+          }))
+          .filter((item) => item.score > 0)
+          .toSorted((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+          .slice(0, 8)
+        return {
+          title: "Optional tool search",
+          output: JSON.stringify(
+            hits.map(({ name, description }) => ({ name, description: description.slice(0, 180) })),
+          ),
+          metadata: {},
+        }
+      }
+      const name = requiredString(args, "name")
+      const item = Object.hasOwn(catalog, name) ? catalog[name] : undefined
+      if (!item) throw new Error("Unknown or unavailable MCP tool: " + name)
+      if (args.operation === "describe") {
+        described.add(name)
+        return {
+          title: "Optional tool schema",
+          output: JSON.stringify({
+            name,
+            description: item.description,
+            schema: await asSchema(item.inputSchema).jsonSchema,
+            instructions: instructions
+              .filter((server) => server.tools.includes(name))
+              .map((server) => server.instructions),
+          }),
+          metadata: {},
+        }
+      }
+      if (args.operation !== "call" || !item.execute || !isRecord(args.arguments))
+        throw new Error("A call requires an executable tool and arguments object")
+      if (!described.has(name)) throw new Error("Describe the tool before calling it: " + name)
+      return item.execute(args.arguments, opts)
+    },
+  })
+}
 
 function toRecord(value: unknown) {
   if (isRecord(value)) return value

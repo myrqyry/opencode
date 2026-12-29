@@ -324,6 +324,45 @@ const layer = Layer.effect(
   }),
 )
 
+export function search(list: Info[], query: string, limit = 8) {
+  const terms = [...new Set(query.toLowerCase().match(/[a-z0-9][a-z0-9_-]+/g) ?? [])].slice(0, 64)
+  const stop = new Set([
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "you",
+    "your",
+    "please",
+    "can",
+    "this",
+    "that",
+    "have",
+    "use",
+    "not",
+  ])
+  const words = terms.filter((term) => !stop.has(term))
+  return list
+    .filter((item) => item.description !== undefined)
+    .map((item) => ({
+      item,
+      score: words.reduce(
+        (sum, term) =>
+          sum + (item.name.toLowerCase().includes(term) ? 5 : item.description?.toLowerCase().includes(term) ? 1 : 0),
+        0,
+      ),
+    }))
+    .filter((entry) => entry.score > 0)
+    .toSorted((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name))
+    .slice(0, limit)
+    .map((entry) => entry.item)
+}
+
+export function compact(list: Info[]) {
+  return list.map((item) => `- ${item.name}: ${(item.description ?? "").replace(/\s+/g, " ").slice(0, 160)}`).join("\n")
+}
+
 export function fmt(list: Info[], opts: { verbose: boolean }) {
   const described = list.filter((skill) => skill.description !== undefined)
   if (described.length === 0) return "No skills are currently available."

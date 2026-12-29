@@ -115,6 +115,7 @@ const layer = Layer.effect(
       }
       let aborted = false
       let toolDispatched = false
+      let firstLocalTurn = false
 
       const parse = (e: unknown) =>
         MessageV2.fromError(e, {
@@ -642,7 +643,11 @@ const layer = Layer.effect(
         const failure = parse(e)
         const error = toolDispatched ? withReplayWarning(failure) : failure
         if (SessionV1.ContextOverflowError.isInstance(error)) {
-          if (toolDispatched || ((yield* config.get()).compaction?.auto === false && !ctx.assistantMessage.summary)) {
+          if (
+            toolDispatched ||
+            firstLocalTurn ||
+            ((yield* config.get()).compaction?.auto === false && !ctx.assistantMessage.summary)
+          ) {
             ctx.assistantMessage.error = error
             ctx.assistantMessage.finish = "error"
             yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error })
@@ -667,6 +672,10 @@ const layer = Layer.effect(
           messageID: input.assistantMessage.id,
         })
         ctx.needsCompaction = false
+        firstLocalTurn =
+          input.model.providerID === "local-moe" &&
+          streamInput.messages.filter((message) => message.role === "user").length <= 1 &&
+          !streamInput.messages.some((message) => message.role === "assistant" || message.role === "tool")
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
 
         // The AI SDK can invoke the executor before the corresponding stream

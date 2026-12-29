@@ -129,6 +129,20 @@ describe("session.system", () => {
     }),
   )
 
+  it.effect("local MoE receives a stable, permission-aware lazy skill index", () =>
+    Effect.gen(function* () {
+      const prompt = yield* SystemPrompt.Service
+      const model = { providerID: "local-moe" } as Provider.Model
+      const output = yield* prompt.skills(build, model, Permission.fromConfig({ skill: { "zeta-skill": "deny" } }))
+      expect(output).toContain("query to discover matching skills")
+      expect(output).not.toContain("Alpha skill.")
+      expect(output).not.toContain("zeta-skill")
+      expect(output).not.toContain("/tmp/")
+      expect(output).toBe(yield* prompt.skills(build, model))
+      expect(yield* prompt.skills(build, model, Permission.fromConfig({ skill: "deny" }))).toBeUndefined()
+    }),
+  )
+
   it.effect("MCP output includes connected server instructions", () =>
     Effect.gen(function* () {
       const prompt = yield* SystemPrompt.Service

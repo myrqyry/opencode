@@ -27,6 +27,12 @@ test("uses exact model IDs, shard sizes, and measured cache limits", () => {
   expect(model.sizes).toEqual([23664328800, 11520258240])
   expect(model.args).toContain("--cpu-moe")
   expect(ManagedLocalMoe.modelSpec("qwen3-coder-next-80b-a3b", "/models").args).toContain("4096")
+  const ram = ManagedLocalMoe.modelSpec("lfm25-24b-a2b", "/models", true)
+  expect(ram.args).toContain("--cpu-moe")
+  expect(ram.args).not.toContain("--dstorage-moe")
+  expect(ram.ram).toBe(24576)
+  expect(ram.ctx).toBe(24576)
+  expect(ram.ubatch).toBe(256)
 })
 
 test("rejects non-loopback targets and arbitrary model names before spawning", async () => {

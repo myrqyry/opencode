@@ -79,6 +79,14 @@ Use this skill.
           }),
       }
 
+      const search = yield* tool.execute({ query: "tool tests" }, { ...ctx, extra: { skillRules: [] } })
+      expect(search.output).toContain("tool-skill")
+      const denied = yield* tool.execute(
+        { query: "tool tests" },
+        { ...ctx, extra: { skillRules: [{ permission: "skill", action: "deny", pattern: "tool-skill" }] } },
+      )
+      expect(denied.output).not.toContain("tool-skill")
+      expect(requests.length).toBe(0)
       const result = yield* tool.execute({ name: "tool-skill" }, ctx)
       const file = path.resolve(skill, "scripts", "demo.txt")
 

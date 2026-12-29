@@ -15,7 +15,7 @@ type Running = {
   dir: string
   guard?: ReturnType<typeof setInterval>
 }
-type Setup = { runtimeDir: string; modelRoot: string; qwenRuntimeDir?: string }
+type Setup = { runtimeDir: string; modelRoot: string; qwenRuntimeDir?: string; lfmCpuExperts: boolean }
 const managers = new Map<string, Manager>()
 const streamingEnv = {
   GGML_CUDA_DISABLE_GRAPHS: "1",
@@ -43,40 +43,45 @@ export function managedFetch(options: Record<string, unknown>) {
     typeof options.qwenRuntimeDir === "string" && path.isAbsolute(options.qwenRuntimeDir)
       ? options.qwenRuntimeDir
       : undefined
-  const key = JSON.stringify([runtimeDir, modelRoot, qwenRuntimeDir])
-  const current = managers.get(key) ?? new Manager({ runtimeDir, modelRoot, qwenRuntimeDir })
+  const lfmCpuExperts = options.lfmCpuExperts === true
+  const key = JSON.stringify([runtimeDir, modelRoot, qwenRuntimeDir, lfmCpuExperts])
+  const current = managers.get(key) ?? new Manager({ runtimeDir, modelRoot, qwenRuntimeDir, lfmCpuExperts })
   managers.set(key, current)
   return current.fetch.bind(current)
 }
 
-export function modelSpec(id: ModelID, root: string) {
+export function modelSpec(id: ModelID, root: string, lfmCpuExperts = false) {
   if (id === "lfm25-24b-a2b") {
     return {
       files: [path.join(root, "LFM2.5-24B-A2B-Uncensored-AD/LFM2.5-24B-A2B-Uncensored-AD-Q4_K_M.gguf")],
       sizes: [15359771360],
       gpu: 4600,
-      ram: 12500,
-      ctx: 8192,
-      args: [
-        "-ngl",
-        "99",
-        "-t",
-        "4",
-        "-tb",
-        "4",
-        "-fa",
-        "on",
-        "-ctk",
-        "q8_0",
-        "-ctv",
-        "q8_0",
-        "--dstorage-moe",
-        "--moe-gpu-cache-mib",
-        "1536",
-        "--moe-pinned-cache-mib",
-        "2048",
-      ],
-      overrides: streamingEnv,
+      ram: lfmCpuExperts ? 24576 : 12500,
+      ctx: 24576,
+      batch: lfmCpuExperts ? 512 : 128,
+      ubatch: lfmCpuExperts ? 256 : 64,
+      args: lfmCpuExperts
+        ? ["-ngl", "99", "--cpu-moe", "--no-repack", "-t", "8", "-tb", "8", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
+        : [
+            "-ngl",
+            "99",
+            "-t",
+            "4",
+            "-tb",
+            "4",
+            "-fa",
+            "on",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--dstorage-moe",
+            "--moe-gpu-cache-mib",
+            "1536",
+            "--moe-pinned-cache-mib",
+            "2048",
+          ],
+      overrides: lfmCpuExperts ? { GGML_CUDA_DISABLE_GRAPHS: "1" } : streamingEnv,
     }
   }
   const small = id === "qwen4-35b-a3b"
@@ -93,7 +98,9 @@ export function modelSpec(id: ModelID, root: string) {
     sizes: small ? [23664328800, 11520258240] : [48528320544],
     gpu: 5004,
     ram: small ? 36000 : 15000,
-    ctx: 8192,
+    ctx: 24576,
+    batch: 128,
+    ubatch: 64,
     args: small
       ? ["-ngl", "99", "--cpu-moe", "--no-repack", "-t", "8", "-tb", "8", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
       : [
@@ -181,6 +188,22 @@ class Manager {
     }
     const body = await req.text()
     const id = requestModel(body)
+    if (process.env.OPENCODE_LOCAL_MOE_DIAGNOSTICS === "1") {
+      const parsed = JSON.parse(body)
+      console.error(
+        "Local MoE request budget",
+        JSON.stringify({
+          model: id,
+          messages: parsed.messages?.map((item: { role: string; content: unknown }) => ({
+            role: item.role,
+            bytes: Buffer.byteLength(JSON.stringify(item.content ?? "")),
+          })),
+          tools: parsed.tools?.length ?? 0,
+          toolBytes: Buffer.byteLength(JSON.stringify(parsed.tools ?? [])),
+          maxTokens: parsed.max_tokens ?? parsed.max_completion_tokens,
+        }),
+      )
+    }
     const previous = this.tail
     let release!: () => void
     this.tail = new Promise<void>((resolve) => {
@@ -322,7 +345,7 @@ class Manager {
     if (this.running?.id === id && this.running.child.exitCode === null) return this.running
     await this.retire()
     signal.throwIfAborted()
-    const spec = modelSpec(id, this.setup.modelRoot)
+    const spec = modelSpec(id, this.setup.modelRoot, this.setup.lfmCpuExperts)
     for (const [index, file] of spec.files.entries()) {
       const info = await stat(file).catch(() => {
         throw new Error("Local model file is missing: " + file)
@@ -382,16 +405,17 @@ class Manager {
       "-c",
       String(spec.ctx),
       "-b",
-      "128",
+      String(spec.batch),
       "-ub",
-      "64",
+      String(spec.ubatch),
       "-np",
       "1",
       "--no-cont-batching",
       "--cache-ram",
       "0",
       "--reasoning",
-      "off",
+      id === "lfm25-24b-a2b" ? "auto" : "off",
+      ...(id === "lfm25-24b-a2b" ? ["--reasoning-format", "deepseek"] : []),
       "--spec-type",
       "none",
       ...spec.args,
